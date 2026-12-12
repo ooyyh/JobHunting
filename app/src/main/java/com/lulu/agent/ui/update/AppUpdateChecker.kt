@@ -9,6 +9,7 @@ import java.io.BufferedOutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.io.IOException
 import java.security.MessageDigest
 import android.util.Log
 
@@ -222,6 +223,19 @@ object AppUpdateChecker {
     }
 
     fun downloadApk(release: ReleaseInfo, destination: File, onProgress: (Int) -> Unit): File {
+        var lastNetworkError: IOException? = null
+        repeat(2) { attempt ->
+            try {
+                return downloadApkOnce(release, destination, onProgress)
+            } catch (error: IOException) {
+                lastNetworkError = error
+                if (attempt == 0) Thread.sleep(1_500L)
+            }
+        }
+        throw IOException("APK 下载网络中断，自动重试后仍未完成", lastNetworkError)
+    }
+
+    private fun downloadApkOnce(release: ReleaseInfo, destination: File, onProgress: (Int) -> Unit): File {
         val parent = destination.parentFile ?: throw IllegalArgumentException("更新缓存目录无效")
         check(parent.exists() || parent.mkdirs()) { "创建更新缓存目录失败" }
         parent.listFiles()
@@ -241,8 +255,8 @@ object AppUpdateChecker {
             while (true) {
                 val activeConnection = currentUrl.openConnection() as HttpURLConnection
                 connection = activeConnection
-                activeConnection.connectTimeout = 15_000
-                activeConnection.readTimeout = 20_000
+                activeConnection.connectTimeout = 30_000
+                activeConnection.readTimeout = 60_000
                 activeConnection.instanceFollowRedirects = false
                 activeConnection.setRequestProperty("User-Agent", "JobHunter-Android-Update")
                 activeConnection.setRequestProperty("Accept", "application/octet-stream")
