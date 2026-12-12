@@ -8,7 +8,7 @@ import org.junit.Test
 class AppUpdateCheckerTest {
     @Test
     fun comparesNumericVersionSegmentsInsteadOfLexicalStrings() {
-        assertTrue(AppUpdateChecker.compareVersions("2.3.2", "2.3.1") > 0)
+        assertTrue(AppUpdateChecker.compareVersions("2.3.3", "2.3.2") > 0)
         assertTrue(AppUpdateChecker.compareVersions("2.2.10", "2.2.9") > 0)
         assertTrue(AppUpdateChecker.compareVersions("3.0.0", "2.9.99") > 0)
         assertEquals(0, AppUpdateChecker.compareVersions("v2.2.9", "2.2.9"))
@@ -51,19 +51,19 @@ class AppUpdateCheckerTest {
     @Test
     fun parsesThePublicReleaseAssetsPageWhenApiMetadataIsUnavailable() {
         val html = """
-            <a href="/ooyyh/JobHunting/releases/download/v2.3.2/app-debug.apk">app-debug.apk</a>
+            <a href="/ooyyh/JobHunting/releases/download/v2.3.3/app-debug.apk">app-debug.apk</a>
             <span>sha256:${"b".repeat(64)}</span>
         """.trimIndent()
 
-        val release = AppUpdateChecker.parseReleasePageAssets("v2.3.2", html, 2048L)
-        assertEquals("2.3.2", release.version)
-        assertEquals("https://github.com/ooyyh/JobHunting/releases/download/v2.3.2/app-debug.apk", release.downloadUrl)
+        val release = AppUpdateChecker.parseReleasePageAssets("v2.3.3", html, 2048L)
+        assertEquals("2.3.3", release.version)
+        assertEquals("https://github.com/ooyyh/JobHunting/releases/download/v2.3.3/app-debug.apk", release.downloadUrl)
         assertEquals("b".repeat(64), release.sha256)
         assertEquals(2048L, release.apkSize)
 
         assertThrows(IllegalArgumentException::class.java) {
             AppUpdateChecker.parseReleasePageAssets(
-                "v2.3.2",
+                "v2.3.3",
                 html.replace("/ooyyh/JobHunting/", "https://example.com/"),
                 2048L
             )

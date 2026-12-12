@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val STATE_PENDING_INSTALL_PATH = "pending_update_install_path"
         private const val STATE_AWAITING_INSTALL_PERMISSION = "awaiting_update_install_permission"
+        private const val UPDATE_PREFERENCES = "app_update_preferences"
+        private const val KEY_LAST_UPDATE_CHECK = "last_check_time_ms"
+        private const val UPDATE_CHECK_COOLDOWN_MS = 5 * 60 * 1000L
     }
 
     private val bossPackage = "com.hpbr.bosszhipin"
@@ -75,7 +78,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var deliveryCountTv: TextView   // 今日成功投递
     private lateinit var brokenCountTv: TextView     // 熔断拦截岗位
 
-    private var updateCheckStarted = false
     private var awaitingInstallPermission = false
     private var pendingInstallFile: File? = null
     private var pendingUpdateRelease: AppUpdateChecker.ReleaseInfo? = null
@@ -108,10 +110,7 @@ class MainActivity : AppCompatActivity() {
         if (awaitingInstallPermission) {
             resumePendingInstallIfAllowed()
         } else {
-            if (!updateCheckStarted) {
-                updateCheckStarted = true
-                checkForUpdatesOnLaunch()
-            }
+            checkForUpdatesOnLaunch()
         }
         pendingUpdateRelease?.let { release ->
             pendingUpdateRelease = null
@@ -913,7 +912,11 @@ class MainActivity : AppCompatActivity() {
     /** Launch-time check is silent unless a newer stable APK is available. */
     private fun checkForUpdatesOnLaunch(force: Boolean = false) {
         if (updateCheckJob?.isActive == true) return
-        if (force) updateCheckStarted = true
+        val preferences = getSharedPreferences(UPDATE_PREFERENCES, MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val lastCheck = preferences.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+        if (!force && now - lastCheck < UPDATE_CHECK_COOLDOWN_MS) return
+        preferences.edit().putLong(KEY_LAST_UPDATE_CHECK, now).apply()
         updateCheckJob = lifecycleScope.launch {
             try {
                 Log.i(updateTag, "Checking latest GitHub Release (force=$force)")
@@ -929,6 +932,7 @@ class MainActivity : AppCompatActivity() {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(updateTag, "Update check failed: ${error.message}", error)
+                if (!force) preferences.edit().remove(KEY_LAST_UPDATE_CHECK).apply()
                 if (force && !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     Toast.makeText(this@MainActivity, "检查更新失败，请稍后重试", Toast.LENGTH_SHORT).show()
                 }
