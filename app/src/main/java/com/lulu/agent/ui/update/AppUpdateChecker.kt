@@ -10,12 +10,16 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
+import android.util.Log
 
 /** GitHub Releases version lookup and integrity-checked APK download. */
 object AppUpdateChecker {
+    private const val TAG = "AppUpdateChecker"
     private const val RELEASE_API = "https://api.github.com/repos/ooyyh/JobHunting/releases/latest"
     private const val APK_ASSET_NAME = "app-debug.apk"
     private const val MAX_RELEASE_JSON_BYTES = 2 * 1024 * 1024
+    private const val MAX_RELEASE_HTML_BYTES = 2 * 1024 * 1024
+    private const val MAX_ASSET_HTML_BYTES = 512 * 1024
     private const val MAX_APK_BYTES = 150L * 1024L * 1024L
     private const val MAX_REDIRECTS = 5
     private val versionPattern = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$")
@@ -30,6 +34,25 @@ object AppUpdateChecker {
     )
 
     fun fetchLatestRelease(): ReleaseInfo {
+        return try {
+            fetchLatestFromApi()
+        } catch (apiError: Exception) {
+            if (apiError is java.util.concurrent.CancellationException) throw apiError
+            Log.w(TAG, "Releases API unavailable, falling back to the public release page: ${apiError.message}")
+            try {
+                fetchLatestFromReleasePage()
+            } catch (pageError: Exception) {
+                if (pageError is java.util.concurrent.CancellationException) throw pageError
+                Log.e(TAG, "Both GitHub update sources failed", pageError)
+                throw IllegalStateException(
+                    "GitHub 更新检查暂不可用：${pageError.message ?: apiError.message.orEmpty()}",
+                    pageError
+                )
+            }
+        }
+    }
+
+    private fun fetchLatestFromApi(): ReleaseInfo {
         val connection = URL(RELEASE_API).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
@@ -59,6 +82,93 @@ object AppUpdateChecker {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun fetchLatestFromReleasePage(): ReleaseInfo {
+        val latestPage = openHttpConnection("https://github.com/ooyyh/JobHunting/releases/latest")
+        val tag: String
+        try {
+            check(latestPage.responseCode == HttpURLConnection.HTTP_OK) { "GitHub Release 页面请求失败" }
+            val finalUri = latestPage.url.toURI()
+            check(finalUri.scheme == "https" && finalUri.host == "github.com") { "Release 页面跳转到了非 GitHub 地址" }
+            tag = finalUri.path.substringAfterLast('/')
+            require(versionPattern.matches(tag)) { "GitHub 返回的 Release 标签无效" }
+            readBounded(latestPage, MAX_RELEASE_HTML_BYTES)
+        } finally {
+            latestPage.disconnect()
+        }
+
+        val assetsPage = openHttpConnection("https://github.com/ooyyh/JobHunting/releases/expanded_assets/$tag")
+        val html: String
+        try {
+            check(assetsPage.responseCode == HttpURLConnection.HTTP_OK) { "GitHub Release 附件页请求失败" }
+            val finalUri = assetsPage.url.toURI()
+            check(finalUri.scheme == "https" && finalUri.host == "github.com") { "Release 附件页跳转到了非 GitHub 地址" }
+            html = readBounded(assetsPage, MAX_ASSET_HTML_BYTES)
+        } finally {
+            assetsPage.disconnect()
+        }
+
+        val release = parseReleasePageAssets(tag, html, assetSizeFromHead(tag))
+        return release
+    }
+
+    internal fun parseReleasePageAssets(tag: String, html: String, apkSize: Long): ReleaseInfo {
+        require(versionPattern.matches(tag)) { "GitHub 返回的 Release 标签无效" }
+        val apkPath = Regex("href=\"([^\"]+/releases/download/${Regex.escape(tag)}/app-debug\\.apk)\"")
+            .find(html)?.groupValues?.getOrNull(1)
+            ?: throw IllegalArgumentException("Release 页面中未找到 $APK_ASSET_NAME")
+        val apkUrl = if (apkPath.startsWith("https://")) apkPath else "https://github.com$apkPath"
+        val parsedUrl = URI(apkUrl)
+        require(parsedUrl.scheme == "https" && parsedUrl.host == "github.com") {
+            "APK 地址不是受信任的 GitHub HTTPS 地址"
+        }
+        val digest = Regex("sha256:([0-9a-fA-F]{64})")
+            .find(html)?.groupValues?.getOrNull(1)
+            ?: throw IllegalArgumentException("Release 页面缺少 APK SHA-256 校验值")
+        require(apkSize > 0L && apkSize <= MAX_APK_BYTES) { "APK 文件大小无效" }
+        return ReleaseInfo(tag.removePrefix("v"), apkUrl, digest.lowercase(), apkSize, "")
+    }
+
+    private fun assetSizeFromHead(tag: String): Long {
+        val assetUrl = "https://github.com/ooyyh/JobHunting/releases/download/$tag/$APK_ASSET_NAME"
+        val connection = openHttpConnection(assetUrl).apply { requestMethod = "HEAD" }
+        try {
+            check(connection.responseCode == HttpURLConnection.HTTP_OK) { "APK 大小查询失败" }
+            val finalUri = connection.url.toURI()
+            check(finalUri.scheme == "https" && isGitHubDownloadHost(finalUri.host.orEmpty())) {
+                "APK 重定向到了非 GitHub HTTPS 地址"
+            }
+            return connection.contentLengthLong
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun openHttpConnection(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "JobHunter-Android-Update")
+            setRequestProperty("Accept", "text/html,application/json")
+        }
+
+    private fun readBounded(connection: HttpURLConnection, maxBytes: Int): String {
+        check(connection.contentLengthLong <= maxBytes) { "GitHub Release 信息超出大小限制" }
+        val bytes = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                check(total <= maxBytes) { "GitHub Release 信息超出大小限制" }
+                bytes.write(buffer, 0, count)
+            }
+        }
+        return bytes.toString(Charsets.UTF_8.name())
     }
 
     fun parseLatestRelease(json: String): ReleaseInfo {

@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -51,6 +52,8 @@ import java.util.Calendar
  * 职猎 (Lulu) - 主控制台 (极简纯净 · 治愈温润风)
  */
 class MainActivity : AppCompatActivity() {
+
+    private val updateTag = "AppUpdate"
 
     companion object {
         private const val STATE_PENDING_INSTALL_PATH = "pending_update_install_path"
@@ -911,15 +914,19 @@ class MainActivity : AppCompatActivity() {
         if (force) updateCheckStarted = true
         updateCheckJob = lifecycleScope.launch {
             try {
+                Log.i(updateTag, "Checking latest GitHub Release (force=$force)")
                 val latest = withContext(Dispatchers.IO) { AppUpdateChecker.fetchLatestRelease() }
                 val currentVersion = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-                if (AppUpdateChecker.compareVersions(latest.version, currentVersion) > 0) {
+                val comparison = AppUpdateChecker.compareVersions(latest.version, currentVersion)
+                Log.i(updateTag, "Installed=$currentVersion latest=${latest.version} comparison=$comparison")
+                if (comparison > 0) {
                     showUpdateAvailableDialog(latest)
                 } else if (force && !isFinishing) {
                     Toast.makeText(this@MainActivity, "当前已是最新版本（$currentVersion）", Toast.LENGTH_SHORT).show()
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
+                Log.w(updateTag, "Update check failed: ${error.message}", error)
                 if (!force) updateCheckStarted = false
                 if (force && !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     Toast.makeText(this@MainActivity, "检查更新失败，请稍后重试", Toast.LENGTH_SHORT).show()
@@ -1082,7 +1089,10 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("无法打开安装器")
                 .setMessage(error.message ?: "请在下载目录中手动安装更新包。")
-                .setPositiveButton("知道了", null)
+                .setNegativeButton("稍后", null)
+                .setPositiveButton("重试安装") { _, _ ->
+                    pendingInstallFile?.let(::launchPackageInstaller)
+                }
                 .show()
         }
     }

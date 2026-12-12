@@ -47,6 +47,28 @@ class AppUpdateCheckerTest {
         }
     }
 
+    @Test
+    fun parsesThePublicReleaseAssetsPageWhenApiMetadataIsUnavailable() {
+        val html = """
+            <a href="/ooyyh/JobHunting/releases/download/v2.2.9/app-debug.apk">app-debug.apk</a>
+            <span>sha256:${"b".repeat(64)}</span>
+        """.trimIndent()
+
+        val release = AppUpdateChecker.parseReleasePageAssets("v2.2.9", html, 2048L)
+        assertEquals("2.2.9", release.version)
+        assertEquals("https://github.com/ooyyh/JobHunting/releases/download/v2.2.9/app-debug.apk", release.downloadUrl)
+        assertEquals("b".repeat(64), release.sha256)
+        assertEquals(2048L, release.apkSize)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            AppUpdateChecker.parseReleasePageAssets(
+                "v2.2.9",
+                html.replace("/ooyyh/JobHunting/", "https://example.com/"),
+                2048L
+            )
+        }
+    }
+
     private fun releaseJson(tag: String = "v2.2.9", prerelease: Boolean = false) =
         """{"tag_name":"$tag","draft":false,"prerelease":$prerelease,"body":"Fixes","assets":[{"name":"app-debug.apk","browser_download_url":"https://github.com/ooyyh/JobHunting/releases/download/v2.2.9/app-debug.apk","size":1024,"digest":"sha256:${"a".repeat(64)}"}]}"""
 }
