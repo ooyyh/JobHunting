@@ -107,9 +107,11 @@ class MainActivity : AppCompatActivity() {
         refreshAllStatus()
         if (awaitingInstallPermission) {
             resumePendingInstallIfAllowed()
-        } else if (!updateCheckStarted) {
-            updateCheckStarted = true
-            checkForUpdatesOnLaunch()
+        } else {
+            if (!updateCheckStarted) {
+                updateCheckStarted = true
+                checkForUpdatesOnLaunch()
+            }
         }
         pendingUpdateRelease?.let { release ->
             pendingUpdateRelease = null
@@ -927,7 +929,6 @@ class MainActivity : AppCompatActivity() {
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 Log.w(updateTag, "Update check failed: ${error.message}", error)
-                if (!force) updateCheckStarted = false
                 if (force && !isFinishing && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     Toast.makeText(this@MainActivity, "检查更新失败，请稍后重试", Toast.LENGTH_SHORT).show()
                 }
