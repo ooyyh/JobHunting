@@ -129,17 +129,18 @@ object AppUpdateChecker {
         try {
             var redirectCount = 0
             while (true) {
-                connection = currentUrl.openConnection() as HttpURLConnection
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 20_000
-                connection.instanceFollowRedirects = false
-                connection.setRequestProperty("User-Agent", "JobHunter-Android-Update")
-                connection.setRequestProperty("Accept", "application/octet-stream")
+                val activeConnection = currentUrl.openConnection() as HttpURLConnection
+                connection = activeConnection
+                activeConnection.connectTimeout = 15_000
+                activeConnection.readTimeout = 20_000
+                activeConnection.instanceFollowRedirects = false
+                activeConnection.setRequestProperty("User-Agent", "JobHunter-Android-Update")
+                activeConnection.setRequestProperty("Accept", "application/octet-stream")
 
-                val status = connection.responseCode
+                val status = activeConnection.responseCode
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     check(redirectCount++ < MAX_REDIRECTS) { "APK 下载重定向次数过多" }
-                    val location = connection.getHeaderField("Location")
+                    val location = activeConnection.getHeaderField("Location")
                         ?: throw IllegalStateException("APK 下载重定向地址无效")
                     val nextUri = currentUrl.toURI().resolve(location)
                     check(nextUri.scheme == "https" && isGitHubDownloadHost(nextUri.host.orEmpty())) {
